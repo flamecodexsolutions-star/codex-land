@@ -403,5 +403,5 @@ const mount=()=>{const c=$q('#src');if(!c)return;if(ST&&!ST.dead)ST.stop();ST=nu
   ST=s;s.init().then(()=>{if(s.dead||!c.isConnected)return;bx.classList.add('in');if(S.ed!=='Teen'||lea)s.show(S.ed,S.fm);const r=SRD.r[1];s.pages(r.t,r.p);if(lea)return;const h=()=>s.dead||s.hostess().catch(e=>console.warn('Cynthia',e&&e.message));(window.requestIdleCallback||(f=>setTimeout(f,400)))(h)}).catch(e=>{console.warn('stage',e&&e.message);s.stop();flat()});window.SRT={s,S,setMode,pick,rnd,tour}}catch(e){console.warn('stage',e&&e.message);flat()}
  c.onkeydown=e=>{const k={ArrowLeft:-.5,ArrowRight:.5}[e.key];if(k&&ST){e.preventDefault();ST.st.yaw+=k;ST.st.vyaw=k*2}else if(e.key==='Enter'&&!lea){e.preventDefault();rnd(false)}}};
 const h0=house;house=()=>{h0();const on=!!$q('#v .ph');document.body.classList.toggle('phw',on);if($q('#src'))mount();else{if(ST){ST.stop();ST=null}if(S.line||S.tour){S.tour=0;hush()}}};
-if(!/^(home)?$/.test(route)||V.home)go(true);
+go(true);const w8=document.getElementById('srw8');w8&&w8.remove();
 })();
