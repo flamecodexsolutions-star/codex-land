@@ -1,0 +1,63 @@
+/* Codex Land directory: where the two trillion virtual acres are, what each tract is called, and what it costs in FLX.
+   Rules only, no screen. Runs in a page, in the game and in node. Everything is worked out from land.json, so nobody stores a trillion acres of rows.
+   The game world is the Codex Land grid: 50,000 by 31,250 sections of 640 acres. West half: for sale. East half: Shykaiyun / Codex Empire, walk only.
+   A section number is col * 31250 + row, the same number Codex Land already uses (lot number / 8192), so nothing here renumbers a lot. */
+(function (root) { 'use strict';
+const ROWS = 31250, HALF = 25000, ACRES = 640, LOT = 8192, PER = 3200, UP = PER / 150, /* FLX for one dollar, the same number the live store and land desk use, moved from 150 on December 25, 2026. land.json holds the values at 150. 1,000,000,000,000 acres average 320,000 FLX */ BLOCKS = .01, AGENT = .03;
+/* The seven kinds of ground in every town: share of its acres, price against that town's own market, what it is.
+   The town's market is real: Zillow's home value there, turned into land at 30% of the home and a 0.23 acre lot. Frontier is the state's USDA farm land value.
+   The steps between kinds inside one town are policy, not a survey. */
+const KIND = [
+  ['Crown', .0001, 5, 'The top of this town’s market'],
+  ['Prime', .001, 3, 'Well above this town’s market'],
+  ['Business', .003, 2.2, 'Storefronts and commercial frontage'],
+  ['Select', .008, 1.6, 'Above this town’s market'],
+  ['Standard', .03, 1, 'This town’s typical market value'],
+  ['Hood', .008, .5, 'Half this town’s typical value'],
+  ['Frontier', 0, 0, 'Open country at the state’s farm land value']];
+const TAG = ['CR', 'PR', 'BZ', 'SL', 'ST', 'HD', 'FR'], CONF = { A: 'Zillow value for this city', B: 'Nearby Zillow cities blended with the state', C: 'Zillow value for the state' };
+const SIZES = [.23, .5, 1, 2, 3, 5, 10, 40], HOMES = [[1200, 9000], [2400, 18000], [4800, 36000]];
+/* whole numbers that add up exactly to n */
+function split(n, w) { const s = w.reduce((a, b) => a + b, 0), q = w.map(v => n * v / s), o = q.map(Math.floor); let r = n - o.reduce((a, b) => a + b, 0); q.map((v, i) => [v - o[i], i]).sort((a, b) => b[0] - a[0] || a[1] - b[1]).slice(0, r).forEach(p => o[p[1]]++); return o; }
+function kinds(n) { const o = KIND.slice(0, 6).map(k => Math.max(1, Math.floor(n * k[1] + .5))); return [...o, n - o.reduce((a, b) => a + b, 0)]; }
+function open(data) {
+  let col = 0; const states = data.states.map(([code, name, cols, farm, res, list]) => { const s = { code, name, cols, farm, res, col, first: col * ROWS, sections: cols * ROWS, towns: list.split(';').map(t => { const [n, k, r, q] = t.split('|'); return { n, k: +k, r: +r, conf: q }; }) }; col += cols; return s; });
+  for (const s of states) {
+    const blocks = Math.round(s.sections * BLOCKS), each = split(blocks, data.divisions.map(() => 1)), land = split(s.sections - blocks, s.towns.map(t => Math.sqrt(t.k))); let at = s.first;
+    s.towns.forEach((t, i) => { t.s = s; t.i = i; t.first = at; t.sections = land[i]; at += land[i]; t.q = kinds(land[i]); });
+    s.div = data.divisions.map((n, i) => { const d = { n, s, i, first: at, sections: each[i] }; at += each[i]; return d; }); s.end = at - 1;
+  }
+  const rate = (s, r, k) => Math.max(1, Math.floor((k === 6 ? s.farm : r * KIND[k][2]) * UP + .5));
+  /* every tract of a town, in the order it lies on the grid */
+  const tracts = t => { let a = t.first; return t.q.map((n, k) => { const o = { id: `${t.s.code}-${t.i + 1}-${TAG[k]}`, state: t.s, town: t.n, kind: KIND[k][0], k, first: a, last: a + n - 1, sections: n, acres: n * ACRES, rate: rate(t.s, t.r, k), conf: k === 6 ? 'F' : t.conf }; a += n; o.total = o.acres * o.rate; return o; }); };
+  const block = d => ({ id: `${d.s.code}-D${d.i + 1}`, state: d.s, town: d.n, division: true, kind: 'Business', k: 2, first: d.first, last: d.first + d.sections - 1, sections: d.sections, acres: d.sections * ACRES, rate: rate(d.s, d.s.res, 2), conf: 'C', get total() { return this.acres * this.rate; } });
+  const inside = (l, n) => { let a = 0, b = l.length - 1; while (a < b) { const m = (a + b + 1) >> 1; l[m].first <= n ? a = m : b = m - 1; } return l[a]; };
+  /* any section of the game world: whose it is, where, and what an acre costs */
+  function at(sec) { if (!Number.isInteger(sec) || sec < 0 || sec >= 2 * HALF * ROWS) return null; const held = sec >= HALF * ROWS, n = held ? sec - HALF * ROWS : sec, s = inside(states, n), d = n >= s.div[0].first ? block(inside(s.div, n)) : tracts(inside(s.towns, n)).find(q => n <= q.last); return { ...d, total: d.total, section: sec, forSale: !held, holder: held ? 'Shykaiyun / Codex Empire' : null }; }
+  /* a home with closing, in FLX: real value for the town, never under the floor, then the closing costs. Same sums as HOUSING in landgame.js */
+  const home = (q, f) => { const t = q.state.towns.find(t => t.n === q.town), r = t ? t.r : q.state.res, h = v => Math.round(v / 100) * 100, m = Math.max(100000, h(r * .23 / .3 / .34122)), p = Math.max(100000, h(m * (f / 1800))); return Math.round((p + 1650 + Math.round(p * .01)) * PER); };
+  const lot = id => { const r = Number.isSafeInteger(id) ? at(Math.floor(id / LOT)) : null; return r && { ...r, lot: id }; };
+  const price = (acres, r) => Math.max(1, Math.round(acres * r)), cut = p => Math.round(p * AGENT);
+  const sums = states.map(s => { let v = 0; for (const t of s.towns) for (const q of tracts(t)) v += q.total; for (const d of s.div) v += block(d).total; s.acres = s.sections * ACRES; s.value = v; s.avg = v / s.acres; return v; });
+  const find = (q, n = 40) => { q = q.trim().toLowerCase(); if (!q) return []; const o = [[], [], []]; for (const s of states) { if (s.name.toLowerCase().startsWith(q) || s.code.toLowerCase() === q) o[0].push({ s }); for (const t of s.towns) { const i = t.n.toLowerCase().indexOf(q); if (i === 0) o[1].push({ s, t }); else if (i > 0) o[2].push({ s, t }); } } o[1].sort((a, b) => a.t.n.length - b.t.n.length || b.t.k - a.t.k); const d = data.divisions.map((n, i) => ({ n, i })).filter(d => d.n.toLowerCase().includes(q)); return [...o[0], ...d.slice(0, 4).map(d => ({ d })), ...o[1], ...o[2], ...d.slice(4).map(d => ({ d }))].slice(0, n); };
+  const HEAD = ['Tract', 'State', 'Place', 'District', 'Status', 'Acres', 'FLX per acre', 'FLX for the whole tract', '0.23 acre lot, FLX', '1 acre, FLX', 'Value source', 'First section', 'Last section', 'First lot number', 'Last lot number', 'Sign'];
+  const row = q => [q.id, q.state.name, q.town, q.division ? 'Division block' : q.kind, 'Available', q.acres, q.rate, q.total, price(.23, q.rate), q.rate, API.CONF[q.conf], q.first, q.last, q.first * LOT, q.last * LOT + LOT - 1, 'Available for real-world real estate agents'];
+  const log = function* (s) { for (const t of s.towns) for (const q of tracts(t)) yield row(q); for (const d of s.div) yield row(block(d)); };
+  return { states, divisions: data.divisions, by: Object.fromEntries(states.map(s => [s.code, s])), tracts, block, at, lot, home, price, cut, find, log, HEAD, policy: data.policy, asOf: data.asOf, sources: data.sources, counts: data.counts, forSale: { acres: HALF * ROWS * ACRES, value: sums.reduce((a, b) => a + b, 0) }, towns: states.reduce((a, s) => a + s.towns.length, 0), heldFirst: s => (s.col + HALF) * ROWS, world: { game: 1e12, reserve: 1e12 } };
+}
+const API = { open, KIND, TAG, CONF: { ...CONF, F: 'USDA farm land value for the state' }, SIZES, HOMES, AGENT, ACRES, ROWS, HALF, LOT, SIGN: ['AVAILABLE', 'FOR REAL-WORLD', 'REAL ESTATE AGENTS'] };
+if (typeof module !== 'undefined' && module.exports) module.exports = API; else {
+  root.LANDCORE = API;
+  /* On the owner's site land is bought with a member's own FLX, through /land/api. Anywhere else this is absent and the game uses practice FLX. The server decides every price, owner and share. */
+  if (root.document && (/(^|\.)houseofflamesx\.com$/.test(root.location.hostname) || root.LANDTEST)) {
+    const go = async (p, b) => { const r = await fetch('/land/api/' + p, b ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) } : { cache: 'no-store' }); let j; try { j = await r.json(); } catch (e) { throw Error('No answer from Codex Land. Try again.'); } if (!r.ok) throw Error(j.error || 'It did not work. Try again.'); return j; };
+    const N = root.LANDNET = { user: null, flx: 0, lots: [], own: {}, agent: {}, ready: null,
+      async me() { const j = await go('me'); N.user = j.user; N.flx = j.flx || 0; N.lots = j.lots || []; return N; },
+      put(l) { l.own ? N.own[l.id] = { ...l.own, name: l.own.name } : delete N.own[l.id]; l.agent ? N.agent[l.id] = l.agent : delete N.agent[l.id]; return l; },
+      async look(ids) { for (let i = 0; i < ids.length; i += 60) (await go('lots?ids=' + ids.slice(i, i + 60).join())).lots.forEach(N.put); },
+      pick: (q, acres) => go(`pick?first=${q.first}&last=${q.last}&acres=${acres}`).then(N.put), desk: () => go('agent'),
+      async act(p, b) { const r = await go(p, b); if (r.flx != null) N.flx = r.flx; if (b.id != null) await N.look([b.id]).catch(() => 0); return r; } };
+    N.ready = N.me().catch(() => N);
+  }
+}
+})(typeof self !== 'undefined' ? self : globalThis);
